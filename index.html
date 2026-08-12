@@ -1,0 +1,215 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Block World</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#87ceeb;font-family:Arial}
+canvas{display:block}
+#info{position:fixed;top:10px;left:50%;transform:translateX(-50%);color:white;text-shadow:2px 2px 3px #000;text-align:center;z-index:5;font-size:14px}
+#cross{position:fixed;left:50%;top:50%;width:16px;height:16px;transform:translate(-50%,-50%);z-index:5;pointer-events:none}
+#cross:before,#cross:after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}
+#cross:before{width:2px;height:16px;left:7px}#cross:after{width:16px;height:2px;top:7px}
+#cross:after{width:16px;height:2px;top:7px}
+#hotbar{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:4px;z-index:8}
+.slot{width:46px;height:46px;background:#222b;border:3px solid #666;display:grid;place-items:center}
+.slot.sel{border-color:#fff}
+.icon{width:28px;height:28px;border:2px solid #2228}
+#mobile{display:none}
+.btn{position:fixed;width:58px;height:58px;border-radius:50%;background:#0007;border:2px solid #fff;color:#fff;font-size:24px;z-index:10;touch-action:none}
+@media(max-width:800px){
+ #mobile{display:block}
+ #info{font-size:11px}
+ #look{position:fixed;right:0;top:0;width:55%;height:100%;z-index:7;touch-action:none}
+ #up{left:70px;bottom:120px}#down{left:70px;bottom:50px}
+ #down{left:70px;bottom:50px}#left{left:5px;bottom:50px}
+ #left{left:5px;bottom:50px}#right{left:135px;bottom:50px}
+ #right{left:135px;bottom:50px}#jump{right:18px;bottom:75px}
+ #jump{right:18px;bottom:75px}#mine{right:92px;bottom:145px}
+ #mine{right:92px;bottom:145px}#place{right:18px;bottom:145px}
+ #place{right:18px;bottom:145px}
+}
+</style>
+</head>
+<body>
+<div id="info">Click to play • WASD move • Space jump • Left click break • Right click place</div>
+<div id="cross"></div><div id="hotbar"></div>
+<div id="mobile">
+<div id="look"></div>
+<button class="btn" id="up">▲</button><button class="btn" id="down">▼</button>
+<button class="btn" id="left">◀</button><button class="btn" id="right">▶</button>
+<button class="btn" id="jump">↑</button><button class="btn" id="mine">⛏</button><button class="btn" id="place">＋</button>
+</div>
+
+<script type="module">
+import * as THREE from "https://esm.sh/three@0.178.0";
+import {PointerLockControls} from "https://esm.sh/three@0.178.0/examples/jsm/controls/PointerLockControls.js";
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87ceeb);
+scene.fog=new THREE.Fog(0x87ceeb,35,120);
+
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,250);
+camera.position.set(0,14,8);
+
+const renderer=new THREE.WebGLRenderer({antialias:false});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x667788,1.6));
+const sun=new THREE.DirectionalLight(0xffffff,1.5);
+sun.position.set(40,80,25); scene.add(sun);
+
+const COLORS={
+ grass:0x55a83a,dirt:0x8b5a32,stone:0x777777,wood:0x9b6a3b,
+ leaves:0x3c9139,sand:0xd8c27a
+};
+const mats={};
+for(const n in COLORS)mats[n]=new THREE.MeshLambertMaterial({color:COLORS[n]});
+
+const world=new Map();
+const k=(x,y,z)=>x+","+y+","+z;
+function get(x,y,z){return world.get(k(x,y,z))}
+function add(x,y,z,type){
+ if(get(x,y,z))return;
+ const m=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),mats[type]);
+ m.position.set(x+.5,y+.5,z+.5); m.userData={x,y,z,type};
+ scene.add(m); world.set(k(x,y,z),m);
+}
+function remove(x,y,z){
+ const m=get(x,y,z); if(!m)return;
+ scene.remove(m); m.geometry.dispose(); world.delete(k(x,y,z));
+}
+
+function height(x,z){
+ return Math.max(3,Math.floor(9+Math.sin(x*.16)*2.8+Math.cos(z*.14)*2.5+Math.sin((x+z)*.08)*3));
+}
+
+const SIZE=42;
+for(let x=-SIZE;x<=SIZE;x++)for(let z=-SIZE;z<=SIZE;z++){
+ const h=height(x,z);
+ for(let y=0;y<=h;y++) add(x,y,z,y===h?"grass":y>=h-3?"dirt":"stone");
+}
+function makeTree(x,y,z){
+ for(let i=0;i<5;i++)add(x,y+i,z,"wood");
+ for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++)for(let dy=3;dy<=5;dy++){
+  if(Math.abs(dx)+Math.abs(dz)+Math.abs(dy-4)<=3 && !get(x+dx,y+dy,z+dz))
+   add(x+dx,y+dy,z+dz,"leaves");
+ }
+}
+for(let x=-SIZE+3;x<SIZE-2;x+=5)for(let z=-SIZE+3;z<SIZE-2;z+=5)
+ if(Math.random()<.35)makeTree(x,height(x,z)+1,z);
+
+const controls=new PointerLockControls(camera,document.body);
+renderer.domElement.addEventListener("click",()=>{if(!isMobile())controls.lock()});
+const keys={}, touch={up:false,down:false,left:false,right:false};
+const vel=new THREE.Vector3();
+const player={speed:7,jump:9,height:1.8,radius:.28,ground:false};
+
+addEventListener("keydown",e=>{
+ keys[e.code]=true;
+ if(e.code==="Space"&&player.ground){vel.y=9;player.ground=false}
+ if(/^Digit[1-6]$/.test(e.code)){selected=+e.code.slice(5)-1;updateHotbar()}
+});
+addEventListener("keyup",e=>keys[e.code]=false);
+
+function collide(p){
+ const r=player.radius;
+ for(let x=Math.floor(p.x-r);x<=Math.floor(p.x+r);x++)
+  for(let y=Math.floor(p.y);y<=Math.floor(p.y+player.height);y++)
+   for(let z=Math.floor(p.z-r);z<=Math.floor(p.z+r);z++)
+    if(get(x,y,z))return true;
+ return false;
+}
+function move(dx,dy,dz){
+ let p=camera.position.clone();p.x+=dx;if(!collide(p))camera.position.x=p.x;
+ p=camera.position.clone();p.z+=dz;if(!collide(p))camera.position.z=p.z;
+ p=camera.position.clone();p.y+=dy;
+ if(!collide(p)){camera.position.y=p.y;player.ground=false}
+ else{if(dy<0)player.ground=true;vel.y=0}
+}
+
+const ray=new THREE.Raycaster();
+function target(){
+ ray.setFromCamera(new THREE.Vector2(0,0),camera);
+ const hit=ray.intersectObjects([...world.values()]);
+ return hit.length&&hit[0].distance<=7?hit[0]:null;
+}
+function mine(){
+ const h=target();if(!h)return;
+ const b=h.object.userData;if(b.y>0)remove(b.x,b.y,b.z);
+}
+const types=["grass","dirt","stone","wood","leaves","sand"];let selected=0;
+function place(){
+ const h=target();if(!h)return;
+ const b=h.object.userData,n=h.face.normal;
+ const x=b.x+Math.round(n.x),y=b.y+Math.round(n.y),z=b.z+Math.round(n.z);
+ if(get(x,y,z))return;
+ add(x,y,z,types[selected]);
+ if(collide(camera.position))remove(x,y,z);
+}
+addEventListener("mousedown",e=>{if(e.button===0)mine();if(e.button===2)place()});
+addEventListener("contextmenu",e=>e.preventDefault());
+
+function updateHotbar(){
+ const bar=document.getElementById("hotbar");bar.innerHTML="";
+ types.forEach((t,i)=>{
+  const s=document.createElement("div");s.className="slot"+(i===selected?" sel":"");
+  const icon=document.createElement("div");icon.className="icon";
+  icon.style.background="#"+COLORS[t].toString(16).padStart(6,"0");
+  s.appendChild(icon);bar.appendChild(s);
+ });
+}
+updateHotbar();
+
+function bind(id,name){
+ const el=document.getElementById(id);
+ el.addEventListener("touchstart",e=>{e.preventDefault();touch[name]=true},{passive:false});
+ el.addEventListener("touchend",e=>{e.preventDefault();touch[name]=false},{passive:false});
+}
+bind("up","up");bind("down","down");bind("left","left");bind("right","right");
+document.getElementById("jump").addEventListener("touchstart",e=>{e.preventDefault();if(player.ground){vel.y=9;player.ground=false}},{passive:false});
+document.getElementById("mine").addEventListener("touchstart",e=>{e.preventDefault();mine()},{passive:false});
+document.getElementById("place").addEventListener("touchstart",e=>{e.preventDefault();place()},{passive:false});
+
+let last=null;
+document.getElementById("look").addEventListener("touchstart",e=>{
+ last={x:e.touches[0].clientX,y:e.touches[0].clientY};
+},{passive:false});
+document.getElementById("look").addEventListener("touchmove",e=>{
+ if(!last)return;
+ const t=e.touches[0],dx=t.clientX-last.x,dy=t.clientY-last.y;
+ camera.rotation.y-=dx*.004;camera.rotation.x-=dy*.004;
+ camera.rotation.x=Math.max(-Math.PI/2,Math.min(Math.PI/2,camera.rotation.x));
+ last={x:t.clientX,y:t.clientY};e.preventDefault();
+},{passive:false});
+document.getElementById("look").addEventListener("touchend",()=>last=null);
+
+const clock=new THREE.Clock();
+function loop(){
+ requestAnimationFrame(loop);
+ const dt=Math.min(clock.getDelta(),.05);
+ let f=(keys.KeyW||touch.up?1:0)-(keys.KeyS||touch.down?1:0);
+ let s=(keys.KeyD||touch.right?1:0)-(keys.KeyA||touch.left?1:0);
+ if(f||s){
+  const len=Math.hypot(f,s);f/=len;s/=len;
+  const a=camera.rotation.y;
+  const dx=s*Math.cos(a)+f*Math.sin(a);
+  const dz=-f*Math.cos(a)+s*Math.sin(a);
+  move(dx*player.speed*dt,0,dz*player.speed*dt);
+ }
+ vel.y-=24*dt;move(0,vel.y*dt,0);
+ renderer.render(scene,camera);
+}
+loop();
+
+addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+function isMobile(){return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)}
+</script>
+</body>
+</html>
